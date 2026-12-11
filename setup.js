@@ -30,13 +30,16 @@ if (!PUBLIC_URL) {
 let step = 'SET_API_KEY';
 console.log('Vonage setup utility for GitHub Codespaces -- press "q" to exit');
 console.log(
-  'This utility will need your Vonage API key and API secret. They will be saved to your .env file,'
+  'This utility will need your Vonage API key, API secret and signature secret. They will be saved to your .env file,'
 );
 console.log(
   'where they will be visible only to you and collaborators on this project.'
 );
 console.log(
   'Find your API key and secret at: https://dashboard.vonage.com/getting-started-guide'
+);
+console.log(
+  'Find your signature secret under "Signed webhooks" at: https://dashboard.vonage.com/settings'
 );
 console.log('PUBLIC_URL:', PUBLIC_URL);
 console.log('Enter your API Key:');
@@ -53,6 +56,8 @@ process.stdin.on('data', (data) => {
       return setApiKey(value);
     case 'SET_API_SECRET':
       return setApiSecret(value);
+    case 'SET_SIGNATURE_SECRET':
+      return setSignatureSecret(value);
     case 'SET_APP_NAME':
       return setAppName(value);
     case 'BUY_NUMBER':
@@ -80,6 +85,16 @@ function setApiSecret(value) {
     return;
   }
   process.env.VONAGE_API_SECRET = value;
+  step = 'SET_SIGNATURE_SECRET';
+  console.log('Enter your signature secret:');
+}
+
+function setSignatureSecret(value) {
+  if (!value) {
+    console.log('(Cannot be blank.) Enter your signature secret:');
+    return;
+  }
+  process.env.VONAGE_SIGNATURE_SECRET = value;
   step = 'SET_APP_NAME';
   console.log('Enter a name for your Application:');
 }
@@ -191,6 +206,7 @@ async function createApp(appName) {
               http_method: 'POST',
             },
           },
+          signed_callbacks: true,
         },
         messages: {
           version: 'v1',
@@ -212,6 +228,7 @@ async function createApp(appName) {
               http_method: 'POST',
             },
           },
+          signed_callbacks: true,
         },
       },
     });
@@ -242,6 +259,7 @@ function writeEnv() {
     `PUBLIC_URL="${PUBLIC_URL}"`,
     `VONAGE_API_KEY="${process.env.VONAGE_API_KEY || ''}"`,
     `VONAGE_API_SECRET="${process.env.VONAGE_API_SECRET || ''}"`,
+    `VONAGE_SIGNATURE_SECRET="${process.env.VONAGE_SIGNATURE_SECRET || ''}"`,
     `VONAGE_APPLICATION_NAME="${process.env.VONAGE_APPLICATION_NAME || ''}"`,
     `VONAGE_APPLICATION_ID="${process.env.VONAGE_APPLICATION_ID || ''}"`,
     `COUNTRY_CODE="${process.env.COUNTRY_CODE || ''}"`,

@@ -2,8 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
-const cors = require('cors');
-const { tokenGenerate } = require('@vonage/jwt');
+const { tokenGenerate, verifySignature } = require('@vonage/jwt');
 const { Vonage } = require('@vonage/server-sdk');
 
 const app = express();
@@ -19,8 +18,6 @@ app.use((req, res, next) => {
   req.body ??= {};
   next();
 });
-
-app.use(cors());
 
 // --- Vonage Setup ---
 const appId = process.env.VONAGE_APPLICATION_ID;
@@ -40,6 +37,14 @@ if (process.env.VONAGE_PRIVATE_KEY) {
 
 if (!appId || !privateKey) {
   console.error('Missing VONAGE_APPLICATION_ID and/or VONAGE_PRIVATE_KEY.');
+  process.exit(1);
+}
+
+// Account signature secret: Dashboard > API Settings > Signed webhooks
+const signatureSecret = process.env.VONAGE_SIGNATURE_SECRET;
+
+if (!signatureSecret) {
+  console.error('Missing VONAGE_SIGNATURE_SECRET, required to verify signed webhooks.');
   process.exit(1);
 }
 
@@ -201,31 +206,64 @@ async function createUser(displayName) {
   return username;
 }
 
+// Display names become Vonage user names: letters, digits, spaces and . _ - only
+const DISPLAY_NAME_PATTERN = /^[\p{L}\p{N} ._-]{1,40}$/u;
+const TOKEN_TTL_SECONDS = 3600;
+
+// Only what the web pages need here: log in, serverCall() to the answer URL, hang up.
+// Tested with Client SDK 2.11.4; each entry below breaks one of those steps if removed.
+// Answering incoming calls would need more, but the answer NCCO never rings a user.
+// Reference: https://developer.vonage.com/en/getting-started/concepts/authentication#minimum-acl-paths-for-client-sdks
+const CLIENT_ACL = {
+  paths: {
+    '/*/sessions/**': { methods: ['POST'] }, // createSession()
+    '/*/knocking/**': { methods: ['POST'] }, // serverCall()
+    '/*/legs/**': { methods: ['POST'] }, // serverCall()
+    '/*/conversations/*/members/*': { methods: ['DELETE'] }, // hangup()
+  },
+};
+
 app.get('/token', async (req, res) => {
   const displayName = req.query.name;
-  if (!displayName) {
-    return res.status(400).json({ error: 'Name query parameter is required' });
+  if (typeof displayName !== 'string' || !DISPLAY_NAME_PATTERN.test(displayName)) {
+    return res.status(400).json({
+      error: 'Name is required: 1-40 letters, digits, spaces, dots, underscores or hyphens',
+    });
   }
 
   const username = await createUser(displayName);
-  const aclPaths = {
-    paths: {
-      '/*/rtc/**': {},
-      '/*/sessions/**': {},
-      '/*/conversations/**': {},
-      '/*/knocking/**': {},
-      '/*/legs/**': {},
-    },
-  };
 
   const token = tokenGenerate(appId, privateKey, {
-    exp: Math.round(Date.now() / 1000) + 86400,
+    ttl: TOKEN_TTL_SECONDS,
     sub: username,
-    acl: aclPaths,
+    acl: CLIENT_ACL,
   });
 
+  res.set('Cache-Control', 'no-store');
   res.json({ token });
 });
+
+// --- Signed Webhooks ---
+// Vonage signs Voice, Messages and RTC webhooks with an HS256 JWT (Authorization: Bearer)
+// using the account signature secret. Reject anything that wasn't signed by Vonage.
+function verifyVonageWebhook(req, res, next) {
+  const token = req.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
+
+  if (!token) {
+    // Vonage can send an unsigned webhook after an internal error; a 503 makes it retry
+    console.warn(`Rejected unsigned webhook: ${req.method} ${req.baseUrl}${req.path}`);
+    return res.sendStatus(503);
+  }
+
+  if (!verifySignature(token, signatureSecret)) {
+    console.warn(`Rejected webhook with invalid signature: ${req.method} ${req.baseUrl}${req.path}`);
+    return res.sendStatus(401);
+  }
+
+  next();
+}
+
+app.use(['/voice', '/messages', '/webhooks'], verifyVonageWebhook);
 
 // --- Voice Webhooks ---
 app.get('/voice/answer', (req, res) => {
