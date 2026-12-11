@@ -1,2 +1,98 @@
-# call-santa
-Call santa
+# Call Santa Hotline (Vonage Voice & Messages API)
+
+A Node.js "Call Santa" hotline built with the **Vonage Voice API** (Google Premier Chirp 3 HD TTS + real-time ASR) and the **Vonage Messages API**. Parents call in, optionally opt in to receive a text message of their child's wishlist, and hand the phone over during holiday hold music before Santa picks up.
+
+## How It Works
+
+1. **Parent Opt-In:** A North Pole operator (`en-US-Chirp3-HD-Sulafat`) asks parents to press or say **1** to receive an SMS wishlist or **2** to skip the text.
+2. **Handoff & Hold Music:** The operator confirms the choice and streams `static/christmas-hold.mp3` so parents have time to hand over the phone.
+3. **Talk to Santa:** Santa (`en-US-Chirp3-HD-Algenib`) greets the child and listens via Vonage ASR (with one automatic retry if nothing is heard).
+4. **Wishlist Delivery:** If opted in, the transcribed wishlist is sent to the caller's number via the Vonage Messages API (`v1`). Browser calls via the Web Client skip SMS opt-in unless a phone number is provided.
+
+---
+
+## Prerequisites
+
+* A [Vonage API account](https://dashboard.vonage.com/sign-up) with credit for a virtual number, voice minutes, and SMS.
+* **Vonage Dashboard SMS Setting:** Under **Account Settings**, set the default SMS API to **Messages API**.
+* *(Optional)* A short (5–8 second) royalty-free holiday MP3 saved to `static/christmas-hold.mp3`. Set `HOLD_MUSIC_URL="none"` in `.env` to skip hold music while testing.
+* **US Numbers:** Outbound SMS to US numbers requires A2P 10DLC or Toll-Free verification on your sending number.
+
+---
+
+## Option 1: GitHub Codespaces Setup (Recommended)
+
+1. Fork this repository to your own GitHub account.
+2. In your new fork, click the green **`<> Code`** button at the top right of the files list.
+3. Select the **Codespaces** tab.
+4. Click **Create codespace on main**.
+
+Once the Codespace starts, `.devcontainer/devcontainer.json` automatically:
+
+* Installs dependencies (`npm install`).
+* Exposes port `3000` publicly via the GitHub CLI (`gh codespace ports visibility`).
+* Launches `node setup.js`, which prompts for your **Vonage API Key**, **API Secret**, and an **Application Name**, then creates the Vonage Application (Voice, Messages v1, and RTC), writes `private.key` and `.env`, and optionally buys and links a `VOICE` + `SMS` virtual number.
+* Starts the server with `npm start` and opens the Web Client in a browser tab.
+
+> If you need to re-run the setup wizard later, delete `.env` and run `node setup.js`.
+
+---
+
+## Option 2: Local Setup & Testing
+
+Requires **Node.js 22+** and a public HTTPS tunnel (such as `ngrok` or `cloudflared`).
+
+1. **Install dependencies and copy the env template:**
+   ```bash
+   npm install
+   cp .env.example .env
+   ```
+
+2. **Start a public HTTPS tunnel to port 3000:**
+   ```bash
+   ngrok http 3000
+   ```
+   Copy the generated `https://...` URL into `PUBLIC_URL` in `.env`.
+
+3. **Configure your Vonage Application:**
+   Either run `PUBLIC_URL=https://your-tunnel-url node setup.js`, or create an application manually in the [Vonage Dashboard](https://dashboard.vonage.com/applications) with **Voice**, **Messages**, and **RTC** enabled, link a virtual number, save `private.key` to the project root, and fill in `.env`.
+
+   | Capability | Webhook | Method | URL |
+   |---|---|---|---|
+   | **Voice** | Answer URL | `GET` | `${PUBLIC_URL}/voice/answer` |
+   | **Voice** | Event URL | `POST` | `${PUBLIC_URL}/voice/event` |
+   | **Messages (v1)** | Inbound URL | `POST` | `${PUBLIC_URL}/messages/inbound` |
+   | **Messages (v1)** | Status URL | `POST` | `${PUBLIC_URL}/messages/status` |
+   | **RTC** | Event URL | `POST` | `${PUBLIC_URL}/webhooks/rtcevent` |
+
+4. **Start the server:**
+   ```bash
+   npm start
+   ```
+
+5. **Verify locally before placing a call:**
+   ```bash
+   curl "http://localhost:3000/voice/answer?from=14075551234"
+   ```
+   You should receive a JSON NCCO array containing the Google Premier `talk` prompt and `input` action. Call your linked Vonage virtual number to test the full flow end-to-end.
+
+---
+
+## Customization
+
+Override defaults in `.env` without modifying `index.js`:
+
+| Variable | Default | Description |
+|---|---|---|
+| `SANTA_VOICE` | `en-US-Chirp3-HD-Algenib` | Google Chirp 3 HD voice for Santa (try `Umbriel` or `Algieba`) |
+| `OPERATOR_VOICE` | `en-US-Chirp3-HD-Sulafat` | Google Chirp 3 HD voice for the parent prompt |
+| `HOLD_MUSIC_URL` | `${PUBLIC_URL}/christmas-hold.mp3` | Custom MP3 URL, or `none` to disable hold music |
+| `DEBUG_TRANSCRIPTS` | `false` | Set to `true` to log ASR transcripts locally while debugging |
+
+---
+
+## Privacy Notes
+
+* **No Audio Recordings:** Voice API ASR runs with `saveAudio` disabled so audio is transcribed in real time and not stored.
+* **Minimal Data Retention:** Transcripts are forwarded directly to the caller's number when opted in and are not persisted to a database or logged unless `DEBUG_TRANSCRIPTS="true"`.
+* **No Personal Info Prompts:** Santa's script asks only for Christmas wishes—never names, ages, or addresses.
