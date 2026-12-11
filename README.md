@@ -78,6 +78,49 @@ Requires **Node.js 22+** and a public HTTPS tunnel (such as `ngrok` or `cloudfla
 
 ---
 
+## Option 3: Docker
+
+The image contains only the app code and production dependencies. Pass `.env` and `private.key` at runtime.
+
+```bash
+docker build -t call-santa .
+docker run --rm -p 3000:3000 \
+  -v "$PWD/.env:/app/.env:ro" \
+  -v "$PWD/private.key:/app/private.key:ro" call-santa
+```
+
+`.env` is mounted rather than passed with `--env-file`, because Docker keeps the quotes around `.env` values literally.
+
+Then expose port 3000 (`ngrok http 3000`), set `PUBLIC_URL` in `.env` to the tunnel URL, restart the container, and point the application webhooks at it as described in Option 2. Instead of mounting the key you can set `VONAGE_PRIVATE_KEY64` in `.env`.
+
+### Configuring with environment variables only
+
+On serverless or container platforms (Cloud Run, App Runner, Azure Container Apps, Fly.io, ...) you can skip both files and set everything as environment variables or platform secrets. Variables already set in the environment take precedence over `.env`.
+
+| Variable | Required | Value |
+|---|---|---|
+| `VONAGE_APPLICATION_ID` | Yes | Your Vonage Application ID |
+| `VONAGE_PRIVATE_KEY64` | Yes* | The private key, base64-encoded: `base64 < private.key \| tr -d '\n'` |
+| `VONAGE_PRIVATE_KEY` | Yes* | Alternative to `VONAGE_PRIVATE_KEY64`: the PEM text itself (real or `\n`-escaped newlines) |
+| `VONAGE_PHONE_NUMBER` | For SMS | Sending number, digits only, e.g. `14075551234` |
+| `PUBLIC_URL` | Recommended | The service's public HTTPS URL; otherwise derived from the request `Host` header |
+| `PORT` | No | Defaults to `3000`; most platforms set it for you |
+
+\* Set one of the two.
+
+```bash
+docker run --rm -p 3000:3000 \
+  -e VONAGE_APPLICATION_ID="..." \
+  -e VONAGE_PHONE_NUMBER="..." \
+  -e PUBLIC_URL="https://your-service.example" \
+  -e VONAGE_PRIVATE_KEY64="$(base64 < private.key | tr -d '\n')" \
+  call-santa
+```
+
+Store the private key in the platform's secret manager rather than as a plain environment variable where possible.
+
+---
+
 ## Customization
 
 Override defaults in `.env` without modifying `index.js`:
