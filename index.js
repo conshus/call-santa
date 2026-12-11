@@ -1,16 +1,13 @@
 require('dotenv').config();
 const express = require('express');
-const path = require('path');
 const fs = require('fs');
-const cors = require('cors');
-const { tokenGenerate } = require('@vonage/jwt');
+const { verifySignature } = require('@vonage/jwt');
 const { Vonage } = require('@vonage/server-sdk');
 
 const app = express();
 const port = process.env.PORT || 3000;
 
 app.set('trust proxy', true);
-app.use(express.static(path.join(__dirname, 'pages')));
 app.use(express.static('static'));
 app.use(express.json());
 
@@ -19,8 +16,6 @@ app.use((req, res, next) => {
   req.body ??= {};
   next();
 });
-
-app.use(cors());
 
 // --- Vonage Setup ---
 const appId = process.env.VONAGE_APPLICATION_ID;
@@ -40,6 +35,14 @@ if (process.env.VONAGE_PRIVATE_KEY) {
 
 if (!appId || !privateKey) {
   console.error('Missing VONAGE_APPLICATION_ID and/or VONAGE_PRIVATE_KEY.');
+  process.exit(1);
+}
+
+// Account signature secret: Dashboard > API Settings > Signed webhooks
+const signatureSecret = process.env.VONAGE_SIGNATURE_SECRET;
+
+if (!signatureSecret) {
+  console.error('Missing VONAGE_SIGNATURE_SECRET, required to verify signed webhooks.');
   process.exit(1);
 }
 
@@ -183,65 +186,42 @@ async function sendWishlistSms(toNumber, transcript) {
   }
 }
 
-// --- Web Client Routes ---
-app.get('/', (req, res) => {
-  res.sendFile(path.resolve(__dirname, 'pages/index.html'));
-});
+// --- Signed Webhooks ---
+// Vonage signs Voice and Messages webhooks with an HS256 JWT (Authorization: Bearer)
+// using the account signature secret. Reject anything that wasn't signed by Vonage.
+function verifyVonageWebhook(req, res, next) {
+  const token = req.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
 
-async function createUser(displayName) {
-  const username = displayName.toLowerCase().replaceAll(' ', '-');
-  try {
-    await vonage.users.createUser({
-      name: username,
-      displayName,
-    });
-  } catch {
-    // User already exists
+  if (!token) {
+    // Vonage can send an unsigned webhook after an internal error; a 503 makes it retry
+    console.warn(`Rejected unsigned webhook: ${req.method} ${req.baseUrl}${req.path}`);
+    return res.sendStatus(503);
   }
-  return username;
+
+  if (!verifySignature(token, signatureSecret)) {
+    console.warn(`Rejected webhook with invalid signature: ${req.method} ${req.baseUrl}${req.path}`);
+    return res.sendStatus(401);
+  }
+
+  next();
 }
 
-app.get('/token', async (req, res) => {
-  const displayName = req.query.name;
-  if (!displayName) {
-    return res.status(400).json({ error: 'Name query parameter is required' });
-  }
-
-  const username = await createUser(displayName);
-  const aclPaths = {
-    paths: {
-      '/*/rtc/**': {},
-      '/*/sessions/**': {},
-      '/*/conversations/**': {},
-      '/*/knocking/**': {},
-      '/*/legs/**': {},
-    },
-  };
-
-  const token = tokenGenerate(appId, privateKey, {
-    exp: Math.round(Date.now() / 1000) + 86400,
-    sub: username,
-    acl: aclPaths,
-  });
-
-  res.json({ token });
-});
+app.use(['/voice', '/messages'], verifyVonageWebhook);
 
 // --- Voice Webhooks ---
 app.get('/voice/answer', (req, res) => {
   const baseUrl = getBaseUrl(req);
-  const callerNumber = sanitizeNumber(req.query.from || req.query.phone);
+  const callerNumber = sanitizeNumber(req.query.from);
 
-  // PSTN call (or Web Client call that passed a parent phone number)
   if (callerNumber) {
     return res.json(buildOptInNcco(baseUrl, callerNumber, 0));
   }
 
-  // Web Client call without a phone number -> skip SMS opt-in, go straight to Santa
+  // No usable caller number (e.g. withheld caller ID): nothing to text, go straight to Santa
   return res.json(
     buildSantaHandoffNcco(baseUrl, {
       confirmationText:
-        'Welcome to the North Pole! Hand the device to your child while we connect you to Santa.',
+        'Welcome to the North Pole! Hand the phone to your child while we connect you to Santa.',
       sendSms: false,
       callerNumber: '',
     })
@@ -335,7 +315,7 @@ app.all('/voice/event', (req, res) => {
   res.sendStatus(200);
 });
 
-// --- Messages & RTC Webhooks ---
+// --- Messages Webhooks ---
 app.post('/messages/inbound', (req, res) => {
   console.log('INBOUND MESSAGE:', req.body.message_uuid || req.body);
   res.sendStatus(200);
@@ -343,11 +323,6 @@ app.post('/messages/inbound', (req, res) => {
 
 app.post('/messages/status', (req, res) => {
   console.log('MESSAGE STATUS:', req.body.status, req.body.message_uuid);
-  res.sendStatus(200);
-});
-
-app.post('/webhooks/rtcevent', (req, res) => {
-  console.log('RTC EVENT:', req.body.type || req.body);
   res.sendStatus(200);
 });
 
