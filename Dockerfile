@@ -7,7 +7,6 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY index.js ./
-COPY pages ./pages
 COPY static ./static
 
 # Secrets (.env, private.key) are supplied at runtime, never baked into the image

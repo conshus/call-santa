@@ -221,15 +221,6 @@ async function createApp(appName) {
             },
           },
         },
-        rtc: {
-          webhooks: {
-            event_url: {
-              address: `${PUBLIC_URL}/webhooks/rtcevent`,
-              http_method: 'POST',
-            },
-          },
-          signed_callbacks: true,
-        },
       },
     });
 

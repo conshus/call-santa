@@ -7,7 +7,7 @@ A Node.js "Call Santa" hotline built with the **Vonage Voice API** (Google Premi
 1. **Parent Opt-In:** A North Pole operator (`en-US-Chirp3-HD-Sulafat`) asks parents to press or say **1** to receive an SMS wishlist or **2** to skip the text.
 2. **Handoff & Hold Music:** The operator confirms the choice and streams `static/christmas-hold.mp3` so parents have time to hand over the phone.
 3. **Talk to Santa:** Santa (`en-US-Chirp3-HD-Algenib`) greets the child and listens via Vonage ASR (with one automatic retry if nothing is heard).
-4. **Wishlist Delivery:** If opted in, the transcribed wishlist is sent to the caller's number via the Vonage Messages API (`v1`). Browser calls via the Web Client skip SMS opt-in unless a phone number is provided.
+4. **Wishlist Delivery:** If opted in, the transcribed wishlist is sent to the caller's number via the Vonage Messages API (`v1`). Callers with a withheld number skip the SMS opt-in.
 
 ---
 
@@ -32,8 +32,8 @@ Once the Codespace starts, `.devcontainer/devcontainer.json` automatically:
 
 * Installs dependencies (`npm install`).
 * Exposes port `3000` publicly via the GitHub CLI (`gh codespace ports visibility`).
-* Launches `node setup.js`, which prompts for your **Vonage API Key**, **API Secret**, **Signature Secret**, and an **Application Name**, then creates the Vonage Application (Voice, Messages v1, and RTC, with signed webhooks), writes `private.key` and `.env`, and optionally buys and links a `VOICE` + `SMS` virtual number.
-* Starts the server with `npm start` and opens the Web Client in a browser tab.
+* Launches `node setup.js`, which prompts for your **Vonage API Key**, **API Secret**, **Signature Secret**, and an **Application Name**, then creates the Vonage Application (Voice and Messages v1, with signed webhooks), writes `private.key` and `.env`, and optionally buys and links a `VOICE` + `SMS` virtual number.
+* Starts the server with `npm start`. Call your linked virtual number to reach Santa.
 
 > If you need to re-run the setup wizard later, delete `.env` and run `node setup.js`.
 
@@ -56,7 +56,7 @@ Requires **Node.js 22+** and a public HTTPS tunnel (such as `ngrok` or `cloudfla
    Copy the generated `https://...` URL into `PUBLIC_URL` in `.env`.
 
 3. **Configure your Vonage Application:**
-   Either run `PUBLIC_URL=https://your-tunnel-url node setup.js`, or create an application manually in the [Vonage Dashboard](https://dashboard.vonage.com/applications) with **Voice**, **Messages**, and **RTC** enabled, link a virtual number, save `private.key` to the project root, and fill in `.env` (including `VONAGE_SIGNATURE_SECRET`). For a manual application, turn on **Use signed webhooks** for Voice and RTC under each capability's advanced settings; Messages webhooks are always signed.
+   Either run `PUBLIC_URL=https://your-tunnel-url node setup.js`, or create an application manually in the [Vonage Dashboard](https://dashboard.vonage.com/applications) with **Voice** and **Messages** enabled, link a virtual number, save `private.key` to the project root, and fill in `.env` (including `VONAGE_SIGNATURE_SECRET`). For a manual application, turn on **Use signed webhooks** under the Voice capability's advanced settings; Messages webhooks are always signed.
 
    | Capability | Webhook | Method | URL |
    |---|---|---|---|
@@ -64,7 +64,6 @@ Requires **Node.js 22+** and a public HTTPS tunnel (such as `ngrok` or `cloudfla
    | **Voice** | Event URL | `POST` | `${PUBLIC_URL}/voice/event` |
    | **Messages (v1)** | Inbound URL | `POST` | `${PUBLIC_URL}/messages/inbound` |
    | **Messages (v1)** | Status URL | `POST` | `${PUBLIC_URL}/messages/status` |
-   | **RTC** | Event URL | `POST` | `${PUBLIC_URL}/webhooks/rtcevent` |
 
 4. **Start the server:**
    ```bash
@@ -141,15 +140,13 @@ Override defaults in `.env` without modifying `index.js`:
 
 ## Webhook Security
 
-Every webhook route (`/voice/*`, `/messages/*`, `/webhooks/*`) only accepts requests signed by Vonage. Vonage sends a JWT in the `Authorization: Bearer` header, signed (HS256) with your account's signature secret, and the server verifies it with `verifySignature` from `@vonage/jwt`.
+Every webhook route (`/voice/*`, `/messages/*`) only accepts requests signed by Vonage. Vonage sends a JWT in the `Authorization: Bearer` header, signed (HS256) with your account's signature secret, and the server verifies it with `verifySignature` from `@vonage/jwt`.
 
 * **No signature:** the server answers `503`. Vonage occasionally sends an unsigned webhook after an internal error, and a `503` makes it retry.
 * **Invalid signature:** the server answers `401`.
-* **Not covered:** the static pages, the hold music MP3 (Vonage fetches it like any media file, unsigned), and `/token`, which the browser Web Client pages call.
+* **Not covered:** the hold music MP3, which Vonage fetches like any media file, unsigned.
 
-`/token` issues 1-hour Client SDK tokens that can only log in, call the answer URL and hang up. It doesn't authenticate the person asking: anyone who can reach the server can get a token for any name. Put your own login in front of it before you expose the browser pages publicly.
-
-If calls drop as soon as they connect and the log shows `Rejected unsigned webhook`, signed webhooks are turned off for Voice (or RTC) in the application.
+If calls drop as soon as they connect and the log shows `Rejected unsigned webhook`, signed webhooks are turned off for Voice in the application.
 
 ---
 
