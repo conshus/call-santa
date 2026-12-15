@@ -18,7 +18,6 @@
   "portsAttributes": {
     "3000": {
       "label": "Call Santa Hotline",
-      "onAutoForward": "openBrowser",
       "protocol": "http"
     }
   },
